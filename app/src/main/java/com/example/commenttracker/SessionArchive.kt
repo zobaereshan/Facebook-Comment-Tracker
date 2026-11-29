@@ -1,4 +1,4 @@
-/*package com.example.commenttracker
+package com.example.commenttracker
 
 import android.content.Context
 import org.json.JSONArray
