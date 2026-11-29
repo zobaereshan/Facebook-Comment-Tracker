@@ -7,7 +7,13 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 class CommentTrackerService : AccessibilityService() {
-    companion object { var instance: CommentTrackerService? = null }
+companion object {
+    var instance: CommentTrackerService? = null
+        private set
+}
+
+var sessionActive = false
+    private set
 
     private lateinit var overlay: OverlayManager
     private lateinit var turbo: TurboScroller
@@ -35,25 +41,37 @@ class CommentTrackerService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
-        overlay = OverlayManager(this) {
-            if (ModeManager.mode == ModeManager.Mode.LIVE)
-                overlay.setTurbo(false, "🔴 Live chat scrolls itself. Switch to 📝 Posts after it ends.")
-            else turbo.toggle()
-        }
-        turbo = TurboScroller(this, { scan() }) { running, msg -> overlay.setTurbo(running, msg) }
-        ModeManager.onModeChanged = {
-            if (turbo.running) turbo.stop("⏹️ Mode changed")
-            skipped = 0; lastTo = -1
-            pushOverlay()
-        }
-        overlay.show()
-        pushOverlay()
-    }
+override fun onServiceConnected() {
+    super.onServiceConnected()
+    instance = this
+    // overlay is NOT created here anymore, startSession() does it
+}
+fun startSession() {
+    if (sessionActive) return
+    sessionActive = true
+    // ⬇ paste your existing overlay creation/show code here, e.g.:
+    // overlay = OverlayManager(this, ...)
+    // overlay.show()
+    pushOverlay()
+}
+
+fun stopSession() {
+    sessionActive = false
+    if (turbo.running) turbo.stop("⏹️ Session stopped")
+    // ⬇ your overlay removal code, e.g. overlay.hide() / windowManager.removeView(...)
+}
 
     /** Kept so old MainActivity buttons still compile. Does nothing now. */
     fun onLiveSessionStarted() { skipped = 0; lastTo = -1 }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+            if (!sessionActive) return                                        // not started → read nothing
+    if (event?.packageName?.toString() !in CommentGate.FB) return     // not Facebook → read nothing
+    val root = rootInActiveWindow ?: return
+    if (!CommentGate.isCommentSection(root)) {                        // Facebook, but not comments
+        overlay.setStatus("💤 Waiting for a comment section")          // use whatever your status setter is called
+        return
+    }
         if (e == null || e.packageName?.toString() !in fbPackages) return
         when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
@@ -77,7 +95,8 @@ class CommentTrackerService : AccessibilityService() {
 
     /** Reads comments on screen. Returns true if anything new was counted. */
     private fun scan(): Boolean {
-        val root = rootInActiveWindow ?: return false
+val root = rootInActiveWindow ?: return false
+if (!sessionActive || !CommentGate.isCommentSection(root)) return false
         if (root.packageName?.toString() !in fbPackages) return false
         val list = listNode?.takeIf { it.refresh() && it.childCount > 0 }
 
@@ -118,11 +137,9 @@ overlay.update(header, CommentStore.ranking().take(10), CommentStore.spamRanking
         if (::turbo.isInitialized && turbo.running) turbo.stop("⏹️ Turbo stopped")
     }
 
-    override fun onDestroy() {
-        Choreographer.getInstance().removeFrameCallback(frame)
-        if (::turbo.isInitialized && turbo.running) turbo.stop("⏹️ Turbo stopped")
-        if (::overlay.isInitialized) overlay.hide()
-        instance = null
-        super.onDestroy()
-    }
+override fun onDestroy() {
+    stopSession()
+    instance = null
+    super.onDestroy()
+}
 }
