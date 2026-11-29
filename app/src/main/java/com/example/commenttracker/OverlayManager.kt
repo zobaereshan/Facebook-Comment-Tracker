@@ -91,20 +91,32 @@ class OverlayManager(private val ctx: Context, private val onTurbo: () -> Unit =
         }
     }
 
-    fun refresh() = update(
-        "${ModeManager.label()} · ${CommentStore.total()} comments",
-        CommentStore.ranking().take(10)
-    )
+fun refresh() = update(
+    "${ModeManager.label()} · ${CommentStore.total()} comments",
+    CommentStore.ranking().take(10),
+    CommentStore.spamRanking().take(5)
+)
 
-    fun update(header: String, rows: List<Pair<String, Int>>) {
-        body?.post {
-            body?.text = buildString {
-                appendLine(header)
-                if (rows.isEmpty()) appendLine("No comments yet, scroll the comments.")
-                rows.forEachIndexed { i, (a, c) -> appendLine("${i + 1}. $a — $c") }
-            }.trimEnd()
-        }
+fun update(
+    header: String,
+    rows: List<Pair<String, Int>>,
+    spam: List<Triple<String, String, Int>> = emptyList()
+) {
+    body?.post {
+        turboBtn?.visibility =
+            if (ModeManager.mode == ModeManager.Mode.LIVE) View.GONE else View.VISIBLE
+        body?.text = buildString {
+            appendLine(header)
+            if (rows.isEmpty()) appendLine("No comments yet, scroll the comments.")
+            rows.forEachIndexed { i, (a, c) -> appendLine("${i + 1}. $a — $c") }
+            if (spam.isNotEmpty()) {
+                appendLine()
+                appendLine("🚫 SPAM")
+                spam.forEachIndexed { i, (n, w, t) -> appendLine("${i + 1}. $n — \"$w\" ×$t") }
+            }
+        }.trimEnd()
     }
+}
 
     fun hide() {
         panel?.let { wm.removeView(it) }
