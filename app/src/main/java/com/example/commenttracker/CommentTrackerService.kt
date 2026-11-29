@@ -90,11 +90,10 @@ class CommentTrackerService : AccessibilityService() {
         if (items.isEmpty()) items = parse(root)
         if (items.isEmpty()) return false
 
-        var added = false
-        for (c in items) if (CommentStore.add(c.name, c.time, c.body)) added = true
-        if (added) pushOverlay()
-        return added
-    }
+val added = CommentStore.addScreen(items) > 0
+if (added) pushOverlay()
+return added
+}
 
     /** Detects rows that flew past without being read. */
     private fun checkGap(e: AccessibilityEvent) {
@@ -112,7 +111,7 @@ class CommentTrackerService : AccessibilityService() {
             append("${ModeManager.label()} · ${CommentStore.total()} comments")
             if (skipped > 0) append("\n⚠️ ~$skipped rows flew by unread, scroll back over them")
         }
-        overlay.update(header, CommentStore.ranking().take(10))
+overlay.update(header, CommentStore.ranking().take(10), CommentStore.spamRanking().take(5))
     }
 
     override fun onInterrupt() {
