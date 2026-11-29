@@ -91,6 +91,6 @@ object CommentParser {
                 else -> buf += s
             }
         }
-        return out.distinct()
+        return out
     }
 }
