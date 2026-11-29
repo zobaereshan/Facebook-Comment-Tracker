@@ -1,62 +1,43 @@
 package com.example.commenttracker
 
-data class ParsedComment(val author: String, val text: String, val videoSec: Int? = null)
-data class TimedComment(val author: String, val text: String, val offsetSec: Int)
-
 object CommentStore {
-    var postLabel = "post"; private set
-    var sessionStart = 0L; private set
-    var liveMode = false; private set
+    private class Person(var count: Int = 0, var time: String? = null)
 
-    private val seen = HashSet<String>()
-    private val counts = HashMap<String, Int>()
-    private val timed = mutableListOf<TimedComment>()
-    private var lastWindow: List<String> = emptyList()
+    private val people = LinkedHashMap<String, Person>()
+    private val seen = HashSet<Long>()   // fingerprints only, no text
+    private var total = 0
 
-    @Synchronized fun reset(label: String = "post") {
-        postLabel = label; seen.clear(); counts.clear(); timed.clear()
-        lastWindow = emptyList(); liveMode = false
-    }
-
-    // Posts: comments are stable, so dedupe by author|text
-    @Synchronized fun add(list: List<ParsedComment>) = list.forEach {
-        if (seen.add("${it.author}|${it.text}")) counts.merge(it.author, 1, Int::plus)
-    }
-
-    @Synchronized fun startLiveSession(label: String = "live") {
-        reset(label); liveMode = true; sessionStart = System.currentTimeMillis()
-    }
-
-    @Synchronized fun endLiveSession() { liveMode = false }
-
-    // Live: repeats are legit, so dedupe by window overlap instead
-    @Synchronized fun addLiveWindow(list: List<ParsedComment>) {
-        val keys = list.map { "${it.author}|${it.text}" }
-        var overlap = 0
-        for (k in minOf(keys.size, lastWindow.size) downTo 1) {
-            if (lastWindow.takeLast(k) == keys.take(k)) { overlap = k; break }
-        }
-        val now = ((System.currentTimeMillis() - sessionStart) / 1000).toInt()
-        list.drop(overlap).forEach {
-            counts.merge(it.author, 1, Int::plus)
-            timed += TimedComment(it.author, it.text, it.videoSec ?: now)
-        }
-        if (keys.isNotEmpty()) lastWindow = keys
-    }
+    /** Returns true if this was a NEW comment. */
     @Synchronized
-    fun addFresh(fresh: List<ParsedComment>) {
-        val nowSec = ((System.currentTimeMillis() - sessionStart) / 1000).toInt()
-        fresh.forEach { c ->
-            val a = c.author.trim()
-            counts.merge(a, 1, Int::plus)
-            timed += TimedComment(a, c.text.trim(), c.videoSec ?: nowSec)
-        }
+    fun add(name: String, time: String?, body: String): Boolean {
+        val n = name.trim()
+        if (n.isEmpty() || n.length > 60) return false
+        // time is NOT in the fingerprint: "2m" turns into "3m" while you scroll
+        if (!seen.add(fingerprint(n, body))) return false
+        val p = people.getOrPut(n) { Person() }
+        p.count++
+        if (!time.isNullOrBlank()) p.time = time
+        total++
+        return true
     }
 
-    @Synchronized fun ranking(): List<Pair<String, Int>> =
-        counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
+    fun total() = total
 
-    @Synchronized fun total() = counts.values.sum()
-    @Synchronized fun timedSnapshot() = timed.toList()
-    @Synchronized fun sessionInfo() = Triple(postLabel, sessionStart, timed.toList())
+    fun ranking(): List<Pair<String, Int>> =
+        people.entries.sortedByDescending { it.value.count }
+            .map { (n, p) -> (if (p.time != null) "$n · ${p.time}" else n) to p.count }
+
+    fun export(): String = buildString {
+        appendLine("Total comments: $total")
+        ranking().forEachIndexed { i, (n, c) -> appendLine("${i + 1}. $n — $c") }
+    }
+
+    @Synchronized
+    fun reset() { people.clear(); seen.clear(); total = 0 }
+
+    private fun fingerprint(n: String, body: String): Long {
+        var h = 1125899906842597L
+        for (c in "$n|${body.trim().lowercase()}") h = 31 * h + c.code
+        return h
+    }
 }
