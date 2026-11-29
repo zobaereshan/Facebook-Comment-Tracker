@@ -1,48 +1,51 @@
 package com.example.commenttracker
 
 import android.content.Context
-import android.graphics.Color
 import android.view.View
-import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.TextView
 
 object ModeManager {
-    var mode = TrackMode.POST
-        private set
+    enum class Mode(val label: String) { POSTS("📝 Posts"), LIVE("🔴 Live") }
 
-    fun switchTo(m: TrackMode) {
+    var mode = Mode.POSTS; private set
+    private val buttons = mutableMapOf<Mode, TextView>()
+    var onModeChanged: () -> Unit = {}
+
+    fun label() = mode.label
+
+    fun set(m: Mode) {
+        if (m == mode) return
         mode = m
-        SmartCounter.reset()
-        if (m == TrackMode.POST) CommentStore.reset("Post")
-        else CommentStore.startLiveSession(
-            (if (m == TrackMode.LIVE) "Live " else "Replay ") + java.util.Date()
-        )
+        CommentStore.reset()          // switching wipes the count
+        paint(); onModeChanged()
     }
 
-    fun label() = when (mode) {
-        TrackMode.POST -> "💬 POST"
-        TrackMode.LIVE -> "🔴 LIVE"
-        TrackMode.REPLAY -> "⏪ WAS LIVE"
-    }
-
-    /** Drop this row into your overlay layout. */
     fun buildBar(ctx: Context, onChange: () -> Unit): View {
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        val buttons = mutableListOf<Button>()
-        fun paint() = buttons.forEachIndexed { i, b ->
-            b.alpha = if (TrackMode.values()[i] == mode) 1f else 0.45f
-        }
-        listOf("💬 Post", "🔴 Live", "⏪ Was Live").forEachIndexed { i, txt ->
-            Button(ctx).apply {
-                text = txt
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                setOnClickListener { switchTo(TrackMode.values()[i]); paint(); onChange() }
-                buttons.add(this)
-                row.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+        buttons.clear()
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            Mode.values().forEach { m ->
+                val b = TextView(ctx).apply {
+                    text = m.label; textSize = 12f
+                    setTextColor(0xFFFFFFFF.toInt())
+                    setPadding(20, 10, 20, 10)
+                    setOnClickListener { set(m); onChange() }
+                }
+                buttons[m] = b; addView(b)
             }
+            addView(TextView(ctx).apply {
+                text = "♻️ Reset"; textSize = 12f
+                setTextColor(0xFFFFFFFF.toInt())
+                setBackgroundColor(0xFF6D4C41.toInt())
+                setPadding(20, 10, 20, 10)
+                setOnClickListener { CommentStore.reset(); onChange() }
+            })
+            paint()
         }
-        paint()
-        return row
+    }
+
+    private fun paint() = buttons.forEach { (m, b) ->
+        b.setBackgroundColor(if (m == mode) 0xFF43A047.toInt() else 0xFF424242.toInt())
     }
 }
