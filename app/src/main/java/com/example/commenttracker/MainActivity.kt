@@ -1,12 +1,11 @@
 package com.example.commenttracker
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
@@ -15,42 +14,44 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 96, 48, 48)
+            orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48)
         }
-        status = TextView(this).apply { textSize = 16f }
+        status = TextView(this).apply { textSize = 16f; setPadding(0, 0, 0, 32) }
         root.addView(status)
 
-        fun btn(label: String, action: () -> Unit) {
+        fun btn(label: String, action: () -> Unit) =
             root.addView(Button(this).apply {
-                text = label
+                text = label; isAllCaps = false
                 setOnClickListener { action(); refresh() }
             })
-        }
 
-        btn("⚙️ Enable Accessibility") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        btn("🔄 Reset Post Count") { CommentStore.reset() }
-        btn("🔴 Start Live") {
-            CommentStore.startLiveSession("live")
-            CommentTrackerService.instance?.onLiveSessionStarted()
+        btn("⚙️ Enable Accessibility") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        btn("⏹ End Live") { CommentStore.endLiveSession() }
-        btn("📤 Export") { LiveExporter.export(this) }
-        btn("🏆 Export Regulars") { LiveExporter.exportRegulars(this) }
+        btn("♻️ Reset Count") { CommentStore.reset() }
+        btn("📋 Copy Results") {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("comments", CommentStore.export()))
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+        }
+        btn("🐞 Toggle Debug Dump (Logcat)") {
+            CommentParser.DEBUG_DUMP = !CommentParser.DEBUG_DUMP
+        }
 
         setContentView(ScrollView(this).apply { addView(root) })
         refresh()
     }
 
-    override fun onResume() {
-        super.onResume()
-        refresh()
-    }
+    override fun onResume() { super.onResume(); refresh() }
 
     private fun refresh() {
-        val svc = if (CommentTrackerService.instance != null) "✅ Service running" else "❌ Service off"
-        val mode = if (CommentStore.liveMode) "🔴 Live session active" else "💬 Post mode"
-        val past = SessionArchive.loadAll(this).size
-        status.text = "$svc\n$mode\n${CommentStore.total()} comments counted\n$past lives archived"
+        val on = CommentTrackerService.instance != null
+        status.text = buildString {
+            appendLine(if (on) "✅ Service running" else "❌ Service off, enable it in Accessibility")
+            appendLine("Mode: ${ModeManager.label()}")
+            appendLine("Debug dump: ${if (CommentParser.DEBUG_DUMP) "ON" else "off"}")
+            appendLine()
+            append(CommentStore.export())
+        }
     }
 }
