@@ -1,4 +1,4 @@
-/*package com.example.commenttracker
+package com.example.commenttracker
 
 import java.text.SimpleDateFormat
 import java.util.Date
