@@ -7,8 +7,6 @@ object CommentParser {
 
     var DEBUG_DUMP = false
 
-    data class Row(val name: String, val time: String, val body: String)
-
     private val IC = RegexOption.IGNORE_CASE
 
     // 2h, 5m, 3d, 1w, 2y, 10 mins, 3 hours ago, Just now, Yesterday
@@ -43,7 +41,7 @@ object CommentParser {
         """\s+(top fan|rising fan|star sender|valued commenter|conversation starter|new member|author|admin|moderator|follower)$""", IC
     )
 
-    fun parse(root: AccessibilityNodeInfo?): List<Row> {
+    fun parse(root: AccessibilityNodeInfo?): List<RawComment> {
         root ?: return emptyList()
         val tokens = mutableListOf<String>()
 
@@ -57,7 +55,7 @@ object CommentParser {
 
         if (DEBUG_DUMP) tokens.forEachIndexed { i, t -> Log.d("CommentParser", "$i: $t") }
 
-        val out = mutableListOf<Row>()
+        val out = mutableListOf<RawComment>()
         var segStart = 0
         var i = 0
         while (i < tokens.size) {
@@ -68,7 +66,7 @@ object CommentParser {
                 if (nameIdx >= 0) {
                     val name = seg[nameIdx].replace(badgeSuffix, "").trim()
                     val body = seg.drop(nameIdx + 1).joinToString(" ").take(300)
-                    out.add(Row(name, tokens[i].lowercase(), body))
+                    out.add(RawComment(name, tokens[i].lowercase(), body))
                 }
                 // Skip past the Like / Reply / count tokens
                 var j = i + 1
