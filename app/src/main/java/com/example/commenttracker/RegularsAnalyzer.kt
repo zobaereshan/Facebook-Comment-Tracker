@@ -1,4 +1,4 @@
-package com.example.commenttracker
+/*package com.example.commenttracker
 
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,7 +55,7 @@ object RegularsAnalyzer {
         return when {
             total >= 3 && rate >= 0.8 && sinceLast == 0 -> "👑 Ride or Die"
             streak >= 3                                 -> "🔥 On a Streak"
-            attended >= 3 && sinceLast >= 3             -> "👻 Ghosted"
+            attended >= 3 && sinceLast >= 3             -> "👻 Ghosted"*/
             attended == 1 && sinceLast == 0             -> "🆕 New Face"
             rate >= 0.5                                 -> "⭐ Regular"
             else                                        -> "👀 Drop-in"
