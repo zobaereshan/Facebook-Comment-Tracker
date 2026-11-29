@@ -1,4 +1,4 @@
-package com.example.commenttracker
+/*package com.example.commenttracker
 
 import android.os.SystemClock
 
@@ -70,7 +70,7 @@ object SmartCounter {
         seenNow.forEach { (k, n) ->
             val had = best[k] ?: 0
             if (n > had) {
-                repeat(n - had) { fresh.add(sample.getValue(k)) }
+                repeat(n - had) { fresh.add(sample.getValue(k)) }*/
                 best[k] = n
             }
         }
