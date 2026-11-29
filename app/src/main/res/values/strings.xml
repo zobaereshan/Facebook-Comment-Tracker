@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Comment Tracker</string>
+    <string name="a11y_desc">Reads comments on your Facebook posts and lives to build on-device leaderboards. Nothing leaves your phone.</string>
+</resources>
