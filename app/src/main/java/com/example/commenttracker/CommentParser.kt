@@ -3,94 +3,110 @@ package com.example.commenttracker
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 
-/** Body is used only for the fingerprint in CommentStore and is never saved. */
-data class RawComment(val name: String, val time: String?, val body: String)
-
 object CommentParser {
-    @Volatile var DEBUG_DUMP = false
 
-    // "2m", "3 h", "1d", "5w", "1y", "Just now", "Yesterday"
-    private val TIME = Regex(
-        """^(\d+\s?(s|m|h|d|w|y|min|mins|hr|hrs|sec|secs)|just now|yesterday)$""",
-        RegexOption.IGNORE_CASE
-    )
-    private val ACTIONS = setOf("like", "reply", "respond", "react", "share", "send")
-    private val NOISE = listOf(
-        "top fan", "author", "follow", "following", "most relevant", "newest", "all comments",
-        "write a comment", "write a reply", "comment as", "reply as", "view more", "view previous",
-        "see translation", "see original", "rate this translation", "edited", "hide",
-        "replied", "more replies", "see more", "load more", "translated", "pinned",
-        "rising fan", "valued commenter", "admin", "moderator"
+    var DEBUG_DUMP = false
+
+    data class Row(val name: String, val time: String, val body: String)
+
+    private val IC = RegexOption.IGNORE_CASE
+
+    // 2h, 5m, 3d, 1w, 2y, 10 mins, 3 hours ago, Just now, Yesterday
+    private val timeRx = Regex(
+        """^(just now|now|yesterday|\d{1,3}\s?(s|m|h|d|w|y|mo|min|mins|hr|hrs|yr|yrs)|\d{1,3}\s(second|minute|hour|day|week|month|year)s?(\sago)?)$""", IC
     )
 
-    fun parse(root: AccessibilityNodeInfo): List<RawComment> {
+    private val actions = setOf("like", "reply", "react", "share", "send", "edited", "see translation", "hide")
+
+    // Badges, labels and headers. Never names.
+    private val junkExact = setOf(
+        "top fan", "rising fan", "star sender", "valued commenter", "conversation starter",
+        "new member", "author", "admin", "moderator", "follower", "verified", "follow",
+        "most relevant", "newest", "all comments", "top comments", "relevant",
+        "pinned", "pinned comment", "edited", "like", "reply", "share", "send", "comment",
+        "comments", "see more", "see less", "more", "see translation", "hide", "react",
+        "write a comment…", "write a comment...", "write a reply…", "write a reply...",
+        "live", "was live", "watching", "public", "friends", "only me"
+    )
+
+    private val junkRx = listOf(
+        Regex("""^(view|see|load|show)\b.*\b(comments?|replies|reply|more|previous)\b""", IC),
+        Regex("""^(write|leave) a (comment|reply)""", IC),
+        Regex("""^[\d.,]+\s?[km]?$""", IC),                 // reaction / reply counts
+        Regex("""^\d+\s(replies|reply|comments?|shares?|reactions?)$""", IC),
+        Regex("""^.{1,60}\sreplied$""", IC),                  // "John replied"
+        Regex("""^(replying to|reacted|commented on)""", IC)
+    )
+
+    // Badges glued onto names: "Juan Dela Cruz Top fan"
+    private val badgeSuffix = Regex(
+        """\s+(top fan|rising fan|star sender|valued commenter|conversation starter|new member|author|admin|moderator|follower)$""", IC
+    )
+
+    fun parse(root: AccessibilityNodeInfo?): List<Row> {
+        root ?: return emptyList()
         val tokens = mutableListOf<String>()
-        collect(root, tokens, 0)
-        if (DEBUG_DUMP) Log.d("CommentTracker", "POSTS tokens: $tokens")
-        return build(tokens)
-    }
 
-    /** Flattens the screen into text lines, top to bottom. */
-    internal fun collect(n: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
-        if (n == null || depth > 40) return
-        if (n.isVisibleToUser) {
-            val t = n.text?.toString()?.trim()
-            val d = n.contentDescription?.toString()?.trim()
-            when {
-                !t.isNullOrEmpty() -> out += t
-                // Lite and some katana builds pack a whole row into one description
-                !d.isNullOrEmpty() && n.childCount == 0 -> out += splitDesc(d)
-            }
-        }
-        for (i in 0 until n.childCount) {
-            val c = n.getChild(i) ?: continue
-            collect(c, out, depth + 1)
-        }
-    }
-
-    private fun splitDesc(d: String): List<String> =
-        if (d.contains(", ") && ACTIONS.any { d.lowercase().contains(it) })
-            d.split(", ").map { it.trim() }.filter { it.isNotEmpty() }
-        else listOf(d)
-
-    internal fun isNoise(s: String): Boolean {
-        val l = s.lowercase()
-        if (s.length <= 1) return true
-        if (s.all { it.isDigit() || it == ',' || it == '.' || it == 'K' || it == 'M' }) return true
-        if (s == "·" || s.startsWith("· ")) return true
-        return NOISE.any { l == it || l.startsWith(it) }
-    }
-
-    internal fun looksLikeName(s: String): Boolean =
-        s.length in 2..60 && '\n' !in s && s.first().isLetter() &&
-            !TIME.matches(s) && s.lowercase() !in ACTIONS && !isNoise(s)
-
-    /**
-     * Facebook rows read: Name, body…, time, Like, Reply.
-     * Replies use the same layout, so they count too.
-     */
-    private fun build(tokens: List<String>): List<RawComment> {
-        val out = mutableListOf<RawComment>()
-        val buf = mutableListOf<String>()
-        var time: String? = null
-
-        fun emit() {
-            if (buf.size >= 2 && looksLikeName(buf[0])) {
-                out += RawComment(buf[0], time, buf.drop(1).joinToString(" "))
-            }
-            buf.clear(); time = null
+        walk(root) { n ->
+            // Leaves only, or nodes with their own text, so containers don't repeat children
+            val raw = n.text?.toString()
+                ?: if (n.childCount == 0) n.contentDescription?.toString() else null
+            if (raw.isNullOrBlank() || raw.length > 500) return@walk
+            raw.split('·', '•').map { it.trim() }.filter { it.isNotEmpty() }.forEach { tokens.add(it) }
         }
 
-        for (raw in tokens) {
-            val s = raw.trim()
-            val l = s.lowercase()
-            when {
-                TIME.matches(s) -> { time = s; emit() }
-                l in ACTIONS -> emit()
-                isNoise(s) -> Unit
-                else -> buf += s
-            }
+        if (DEBUG_DUMP) tokens.forEachIndexed { i, t -> Log.d("CommentParser", "$i: $t") }
+
+        val out = mutableListOf<Row>()
+        var segStart = 0
+        var i = 0
+        while (i < tokens.size) {
+            if (timeRx.matches(tokens[i]) && hasActionRow(tokens, i)) {
+                val from = maxOf(segStart, i - 6)               // limit lookback so captions don't leak in
+                val seg = tokens.subList(from, i).filterNot { isJunk(it) }
+                val nameIdx = seg.indexOfFirst { looksLikeName(it) }
+                if (nameIdx >= 0) {
+                    val name = seg[nameIdx].replace(badgeSuffix, "").trim()
+                    val body = seg.drop(nameIdx + 1).joinToString(" ").take(300)
+                    out.add(Row(name, tokens[i].lowercase(), body))
+                }
+                // Skip past the Like / Reply / count tokens
+                var j = i + 1
+                while (j < tokens.size && j <= i + 5 && (isAction(tokens[j]) || junkRx[2].matches(tokens[j]))) j++
+                segStart = j
+                i = j
+            } else i++
         }
         return out
+    }
+
+    private fun hasActionRow(t: List<String>, i: Int): Boolean {
+        for (k in i + 1..minOf(i + 3, t.size - 1)) if (isAction(t[k])) return true
+        // Some layouts put Like/Reply before the time
+        for (k in maxOf(0, i - 2) until i) if (isAction(t[k])) return true
+        return false
+    }
+
+    private fun isAction(s: String) = s.lowercase() in actions
+
+    private fun isJunk(s: String): Boolean {
+        val l = s.lowercase()
+        return l in junkExact || junkRx.any { it.containsMatchIn(s) } || timeRx.matches(s)
+    }
+
+    private fun looksLikeName(s: String): Boolean {
+        val clean = s.replace(badgeSuffix, "").trim()
+        if (clean.length !in 2..50 || '\n' in clean) return false
+        if (clean.split(Regex("\\s+")).size !in 1..5) return false
+        if (!clean.first().isLetterOrDigit()) return false
+        if (clean.lowercase() in junkExact) return false
+        if (clean.endsWith("?") || clean.endsWith("!") || clean.endsWith(".")) return false  // sentences, not names
+        return true
+    }
+
+    private fun walk(n: AccessibilityNodeInfo?, f: (AccessibilityNodeInfo) -> Unit) {
+        if (n == null) return
+        f(n)
+        for (i in 0 until n.childCount) walk(n.getChild(i), f)
     }
 }
