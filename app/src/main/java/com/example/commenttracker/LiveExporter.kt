@@ -1,4 +1,4 @@
-package com.example.commenttracker
+/*package com.example.commenttracker
 
 import android.content.Context
 import android.content.Intent
@@ -61,7 +61,7 @@ object LiveExporter {
 
     private fun share(ctx: Context, uris: ArrayList<Uri>, title: String) {
         val i = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "text/csv"
+            type = "text/csv"*/
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
