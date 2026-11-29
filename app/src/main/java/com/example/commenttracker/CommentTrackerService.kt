@@ -11,8 +11,6 @@ class CommentTrackerService : AccessibilityService() {
 
     private lateinit var overlay: OverlayManager
     private lateinit var turbo: TurboScroller
-    private var pastAttendance: Map<String, Int> = emptyMap()
-    private val greeted = mutableSetOf<String>()
     private val fbPackages = setOf("com.facebook.katana", "com.facebook.lite")
 
     // Fast-scroll state
@@ -21,7 +19,6 @@ class CommentTrackerService : AccessibilityService() {
     private var sampling = false
     private var lastTo = -1
     private var skipped = 0
-    private var greeting: String? = null
 
     // Reads the screen once per frame (~16ms) while a scroll is happening
     private val frame = object : Choreographer.FrameCallback {
@@ -38,23 +35,29 @@ class CommentTrackerService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
-        overlay = OverlayManager(this) { turbo.toggle() }
+        overlay = OverlayManager(this) {
+            if (ModeManager.mode == ModeManager.Mode.LIVE)
+                overlay.setTurbo(false, "🔴 Live chat scrolls itself. Switch to 📝 Posts after it ends.")
+            else turbo.toggle()
+        }
         turbo = TurboScroller(this, { scan() }) { running, msg -> overlay.setTurbo(running, msg) }
+        ModeManager.onModeChanged = {
+            if (turbo.running) turbo.stop("⏹️ Mode changed")
+            skipped = 0; lastTo = -1
+            pushOverlay()
+        }
         overlay.show()
+        pushOverlay()
     }
 
-    fun onLiveSessionStarted() {
-        pastAttendance = RegularsAnalyzer.attendance(SessionArchive.loadAll(this))
-        greeted.clear()
-        greeting = null
-        skipped = 0
-    }
+    /** Kept so old MainActivity buttons still compile. Does nothing now. */
+    fun onLiveSessionStarted() { skipped = 0; lastTo = -1 }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e == null || e.packageName?.toString() !in fbPackages) return
         when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                e.source?.let { listNode = it }   // remember the list being scrolled
+                e.source?.let { listNode = it }
                 lastScrollAt = SystemClock.uptimeMillis()
                 checkGap(e)
                 if (!sampling) {
@@ -72,31 +75,28 @@ class CommentTrackerService : AccessibilityService() {
         }
     }
 
-    /** Reads the comments on screen. Returns true if anything new was counted. */
+    /** Reads comments on screen. Returns true if anything new was counted. */
     private fun scan(): Boolean {
-        val root = rootInActiveWindow
+        val root = rootInActiveWindow ?: return false
+        if (root.packageName?.toString() !in fbPackages) return false
         val list = listNode?.takeIf { it.refresh() && it.childCount > 0 }
-        val mode = ModeManager.mode
 
-        fun parse(n: AccessibilityNodeInfo) =
-            if (mode == TrackMode.POST) CommentParser.parse(n) else LiveCommentParser.parse(n)
+        fun parse(n: AccessibilityNodeInfo): List<RawComment> =
+            if (ModeManager.mode == ModeManager.Mode.LIVE) LiveCommentParser.parse(n)
+            else CommentParser.parse(n)
 
-        // Parse only the list (fast). If that finds nothing, fall back to the whole screen.
-        var parsed = list?.let { parse(it) }.orEmpty()
-        if (parsed.isEmpty() && root != null) parsed = parse(root)
-        if (parsed.isEmpty()) return false
+        // Parse only the list (fast). If that finds nothing, read the whole screen.
+        var items = list?.let { parse(it) }.orEmpty()
+        if (items.isEmpty()) items = parse(root)
+        if (items.isEmpty()) return false
 
-        if (mode != TrackMode.POST) checkRegulars(parsed)
-
-        val fresh = SmartCounter.ingest(parsed, mode)
-        if (fresh.isEmpty()) return false
-
-        CommentStore.addFresh(fresh)
-        pushOverlay()
-        return true
+        var added = false
+        for (c in items) if (CommentStore.add(c.name, c.time, c.body)) added = true
+        if (added) pushOverlay()
+        return added
     }
 
-    /** Detects rows that flew past without ever being read. */
+    /** Detects rows that flew past without being read. */
     private fun checkGap(e: AccessibilityEvent) {
         if (e.fromIndex < 0) return   // Facebook doesn't always report indexes
         if (lastTo >= 0 && e.fromIndex > lastTo + 1) {
@@ -106,19 +106,10 @@ class CommentTrackerService : AccessibilityService() {
         lastTo = e.toIndex
     }
 
-    /** "👋 John's back" alert for regulars during lives and replays. */
-    private fun checkRegulars(parsed: List<ParsedComment>) {
-        val a = parsed.map { it.author }
-            .firstOrNull { it !in greeted && (pastAttendance[it] ?: 0) >= 2 } ?: return
-        greeted += a
-        greeting = "👋 $a's back, stream #${pastAttendance.getValue(a) + 1}"
-        pushOverlay()
-    }
-
     private fun pushOverlay() {
+        if (!::overlay.isInitialized) return
         val header = buildString {
             append("${ModeManager.label()} · ${CommentStore.total()} comments")
-            greeting?.let { append("\n$it") }
             if (skipped > 0) append("\n⚠️ ~$skipped rows flew by unread, scroll back over them")
         }
         overlay.update(header, CommentStore.ranking().take(10))
